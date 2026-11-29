@@ -148,6 +148,7 @@ test("a claude turn that ends in an error fails the job, and a waiting steer doe
 	await plant.release(jobDir(p, id));
 	assert.equal(waitJob(p, id), "failed");
 	assert.equal(jobFile(p, id, "stop-reason"), "error: error_during_execution");
+	assert.match(jobFile(p, id, "fake-inputs.jsonl"), /^.*fake: write.*\n.*turn left.*$/, "the steer, no note check");
 });
 
 test("limen context prints the coordinator guidance, and --cue answers a prompt hook with the turn cue", () => {
