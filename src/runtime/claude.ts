@@ -18,6 +18,8 @@ const RESULT_TEXT_CHARS = 20_000;
 // A forgotten server never ends, so a turn's wait for background work has an end.
 const BACKGROUND_WAIT_MS = 10 * 60_000;
 const KILL_AFTER_MS = 5_000;
+// The part of the job timeout after which no wait holds, so the note check and the handoff still fit.
+const WAIT_SHARE = 0.7;
 // The job result is the last message, and the note check asks for one more message after the handoff.
 const HANDOFF = 'That final message is the whole handoff of this job: give your handoff again, then the "Note check".';
 /** Variables of the Claude Code session that ran `limen`; a job of any engine is a session of its own and must not inherit them. */
@@ -72,6 +74,7 @@ export function claudeJob(input: {
 	readonly preamble: string;
 	readonly task: string;
 	readonly continued: boolean;
+	readonly timeoutMs: number;
 	readonly model?: string;
 	readonly thinking?: string;
 }): ClaudeJob {
@@ -83,7 +86,12 @@ export function claudeJob(input: {
 	if (input.continued && !resume) {
 		throw new Error("the parent job has no Claude Code session to resume");
 	}
-	const session = claudeSession(jobDir, [context.cue, noteStart(jobDir), input.task].filter(Boolean).join("\n\n"));
+	const giveUpAt = Date.now() + input.timeoutMs * WAIT_SHARE;
+	const session = claudeSession(
+		jobDir,
+		giveUpAt,
+		[context.cue, noteStart(jobDir), input.task].filter(Boolean).join("\n\n"),
+	);
 	return {
 		args: claudeArgv({
 			systemFile,
@@ -145,10 +153,10 @@ function parentSession(jobDir: string): string | undefined {
  * background command or subagent runs waits for the turn that Claude Code starts when that work ends. Then stdin
  * closes and Claude Code exits. A failed turn ends the job at once, also when a prompt waits.
  */
-function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "args"> {
+function claudeSession(jobDir: string, giveUpAt: number, firstPrompt: string): Omit<ClaudeJob, "args"> {
 	const transcript = claudeTranscript(jobDir);
 	const log = (line: string) => appendFileSync(join(jobDir, "log"), `[limen ${new Date().toISOString()}] ${line}\n`);
-	const background = backgroundHold(log, transcript.detached);
+	const background = backgroundHold(log, transcript.detached, giveUpAt);
 	let kill: (signal: NodeJS.Signals) => void = () => {};
 	let left = false;
 	let stdin: Writable | undefined;
@@ -330,7 +338,7 @@ function subagentLine(line: Fields): StreamEvent | StreamEvent[] {
  * Holds a turn end while a background command or subagent runs, so the note check and the handoff come after that work.
  * A forgotten server never ends, so the hold has a limit; after it, no turn end waits for that task again.
  */
-function backgroundHold(log: (line: string) => void, detached: (toolUse: string) => void) {
+function backgroundHold(log: (line: string) => void, detached: (toolUse: string) => void, giveUpAt: number) {
 	let running: string[] = [];
 	const calls = new Map<string, string>();
 	// Each task has one end time for its wait, so a new turn or a steer does not start the wait again.
@@ -363,7 +371,7 @@ function backgroundHold(log: (line: string) => void, detached: (toolUse: string)
 		holds(resume: () => void): boolean {
 			const limit = limitMs("backgroundWait", BACKGROUND_WAIT_MS);
 			for (const task of running) {
-				until.set(task, until.get(task) ?? Date.now() + limit);
+				until.set(task, until.get(task) ?? Math.min(Date.now() + limit, giveUpAt));
 			}
 			const awaited = running.filter((task) => (until.get(task) ?? 0) > Date.now());
 			if (awaited.length === 0) {

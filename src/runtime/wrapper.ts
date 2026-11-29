@@ -179,6 +179,7 @@ export async function runInternalJob(): Promise<void> {
 					preamble,
 					task: (await readFile(taskFile, "utf8")).trim(),
 					continued: process.env.LIMEN_CONTINUE === "1",
+					timeoutMs,
 					...(process.env.LIMEN_MODEL ? { model: process.env.LIMEN_MODEL } : {}),
 					...(process.env.LIMEN_THINKING ? { thinking: process.env.LIMEN_THINKING } : {}),
 				})

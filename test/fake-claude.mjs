@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // The fake headless Claude Code. It reads one JSON user line per turn on stdin and prints the stream-json lines of Claude Code 2.1. It stays open after a turn and exits 0 when stdin closes.
-// The first prompt is a script of `fake: ` steps: tool <command> (a Bash call; consecutive tools are one message; `false` ends in an error) · say <text> ·
-//   block (waits for one write to the FIFO fake-gate; a user line that arrives meanwhile joins this turn, as during a
-//   tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) · error (an error result; then SIGTERM is ignored) · fail <code> (exits at once) ·
+// The first prompt is a script of `fake: ` steps: tool <command> (a Bash call; consecutive tools are one message; `false` ends in an error) · say <text> · block (waits for one write to the FIFO fake-gate; a user line that arrives meanwhile joins this turn, as during a tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) · error (an error result; then SIGTERM is ignored) · fail <code> (exits at once) ·
 //   background [command] (a Bash call moves to the background and answers ok; one write to the FIFO ends it and starts a turn of its own) · subagent <command> (a subagent's text and Bash call) · late (background in turn two)
 // A later turn replies `reply: <first line of its prompt>`. The job folder gets fake-argv.json, fake-env.json (variable names) and fake-inputs.jsonl. Each prompt is printed back with `isReplay` when a turn takes it.
 import { execFileSync } from "node:child_process";

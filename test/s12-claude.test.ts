@@ -118,9 +118,11 @@ test("a claude job holds its note check until its background work ends, and stop
 	await plant.release(jobDir(p, late));
 	assert.equal(waitJob(p, late), "done");
 	assert.equal(inputs(late).length, 3, "work that starts during the note check makes the handoff due again");
-	// Nothing ends this task: the job must end Claude Code itself and stay done.
 	const env = { LIMEN_BACKGROUND_WAIT_MS: "200" };
-	const left = spawnJob(p, "fake: subagent npm run sub\nfake: background npm test\nfake: say kept", FLAGS, { env });
+	assert.equal(waitJob(p, spawnJob(p, "fake: background", FLAGS, { env })), "done");
+	// Nothing ends this task, and the 10 minute wait is longer than the timeout: the job must end itself and stay done.
+	const script = "fake: subagent npm run sub\nfake: background npm test\nfake: say kept";
+	const left = spawnJob(p, script, [...FLAGS, "--timeout", "10s"]);
 	assert.equal(waitJob(p, left), "done");
 	assert.match(jobFile(p, left, "log"), /background wait ended[\s\S]*ending Claude Code; 1 background task/);
 	assert.match(jobFile(p, left, "result"), /^reply: \[limen\] No note exists in /);
