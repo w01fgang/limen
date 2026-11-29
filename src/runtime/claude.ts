@@ -352,14 +352,16 @@ function backgroundHold(log: (line: string) => void, detached: (toolUse: string)
 		},
 		/** True while the turn end waits; `resume` runs when the limit passes with no new turn. */
 		holds(resume: () => void): boolean {
-			if (running.every((task) => expired.has(task))) {
+			// Only these get this wait; a task listed later gets its own.
+			const awaited = running.filter((task) => !expired.has(task));
+			if (awaited.length === 0) {
 				return false;
 			}
-			log(`waiting for ${running.length} background task(s)`);
+			log(`waiting for ${awaited.length} background task(s)`);
 			clearTimeout(timer);
 			timer = setTimeout(
 				() => {
-					for (const task of running) {
+					for (const task of awaited) {
 						expired.add(task);
 					}
 					log("background wait ended; work still runs");
