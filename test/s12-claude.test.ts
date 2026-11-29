@@ -112,12 +112,15 @@ test("a claude job holds its note check until its background work ends, and stop
 	await plant.release(dir);
 	assert.equal(waitJob(p, id), "done");
 	assert.equal(inputs(id).length, 2);
+	// Nothing ends this task: the job must end Claude Code itself and stay done.
 	const env = { LIMEN_BACKGROUND_WAIT_MS: "200" };
-	const left = spawnJob(p, "fake: background\nfake: say started", FLAGS, { env });
-	await until(jobDir(p, left), () => jobFile(p, left, "log").includes("note check sent"));
-	await plant.release(jobDir(p, left));
+	const left = spawnJob(p, "fake: subagent npm run sub\nfake: background npm test\nfake: say kept", FLAGS, { env });
 	assert.equal(waitJob(p, left), "done");
-	assert.ok(jobFile(p, left, "log").includes("background wait ended"));
+	assert.match(jobFile(p, left, "log"), /background wait ended[\s\S]*ending Claude Code; 1 background task/);
+	assert.match(jobFile(p, left, "result"), /^reply: \[limen\] No note exists in /);
+	assert.deepEqual(sessionRuns(jobDir(p, left)), [
+		{ words: "npm test", why: "its shell call did not end with exit 0" },
+	]);
 });
 
 test("continue forks the parent's Claude Code session and keeps both transcripts", () => {

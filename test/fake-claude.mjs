@@ -8,7 +8,8 @@
 //   block (waits for one write to the FIFO fake-gate; a user line that arrives meanwhile joins this turn, as during a
 //   tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) ·
 //   error (the turn ends with an error result) · fail <code> (exits at once) ·
-//   background (a task runs after this turn; one write to the FIFO ends it and starts a turn of its own)
+//   background [command] (a Bash call moves to the background and answers ok; one write to the FIFO ends it and
+//   starts a turn of its own) · subagent <command> (a subagent's text and Bash call)
 // A later turn replies `reply: <first line of its prompt>`. Records, in the job folder: fake-argv.json,
 // fake-env.json (variable names), fake-inputs.jsonl (each user line's text, whether it joined a running turn, and whether stdin had closed when its turn
 // started). Each prompt is printed back as a `user` line with `isReplay` when a turn takes it.
@@ -95,13 +96,24 @@ async function turn(prompt, first) {
 			await block();
 			joining = false;
 		} else if (word === "background") {
+			const use = { type: "tool_use", id: "toolu_bg", name: "Bash", input: { command: value || "server" } };
+			emit({ type: "assistant", message: message([use], usage(0, 0, 0)) });
 			emit({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "task_1" }] });
+			emit({ type: "system", subtype: "task_started", task_id: "task_1", tool_use_id: use.id });
+			const answer = { type: "tool_result", tool_use_id: use.id, content: "moved", is_error: false };
+			emit({ type: "user", message: { role: "user", content: [answer] } });
 			background = block().then(() => {
 				emit({ type: "system", subtype: "background_tasks_changed", tasks: [] });
 				// A real notification turn answers no prompt: no replayed user line.
 				emit({ type: "system", subtype: "init", model });
 				emit({ type: "result", subtype: "success", is_error: false, result: "task ended", usage: {} });
 			});
+		} else if (word === "subagent") {
+			const content = [
+				{ type: "text", text: "subagent words" },
+				{ type: "tool_use", id: "toolu_sub", name: "Bash", input: { command: value } },
+			];
+			emit({ type: "assistant", parent_tool_use_id: "toolu_task", message: message(content, usage(9, 9, 9)) });
 		} else if (word === "error") {
 			failed = true;
 		} else if (word === "fail") {

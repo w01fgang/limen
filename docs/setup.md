@@ -119,7 +119,7 @@ Two exceptions apply:
 2. `LIMEN_WORKER_MODEL` (or `LIMEN_REVIEWER_MODEL` for `--review`)
 3. the built-in `openai-codex/gpt-6-astra:high`
 
-A Devin job takes only `--model`: it names a Devin mode, and without it the organization's default mode runs. For a Claude Code job, `--model` names a Claude model or alias, and without it the model that Claude Code is configured for runs. The two environment variables and the built-in model do not apply to it.
+A Devin job takes only `--model`: it names a Devin mode, and without it the organization's default mode runs. For a Claude Code job, `--model` names a Claude model or alias, and without it the model of the project's Claude Code settings or the Claude Code default runs. The two environment variables and the built-in model do not apply to it.
 
 **`pi-claude` on both engines.** A `pi-claude` model runs on the Claude Code bridge, which Limen names with `--extension`, because jobs otherwise start with `--no-extensions`. Pi loads the `pi-claude-bridge` package that `pi install` put under `~/.pi/agent/npm/node_modules` (scoped or not), and takes `--provider pi-claude --model claude-opus-5-5` or `--model pi-claude/claude-opus-5-5` as given. OMP loads the local bridge at `~/.omp/local/pi-claude-bridge` and has no `pi-claude` provider: a command that requires `--provider` takes `--provider pi-claude`, and Limen keeps it in the job record and off the OMP command line, so `--provider pi-claude --model claude-opus-5-5` means `--model pi-claude/claude-opus-5-5`. `spawn`, `continue` and `group start` refuse a missing bridge before any job exists. On OMP they also refuse a `pi-claude` provider with another provider's model. With `LIMEN_PREFLIGHT=auth`, a bridged route skips `pi auth check`, because the bridge signs in through Claude Code.
 
@@ -149,7 +149,7 @@ herdr agent start limen-peer --kind <engine> --pane <pane-id> -- \
   --provider <provider> --model <model> --thinking <level>
 ```
 
-Herdr sends on the arguments after `--`, but Herdr does not select the model for Limen. Do not depend on old Pi project settings or a global default model.
+This command is for Pi and OMP. For Claude Code, see [A Claude Code coordinator](#a-claude-code-coordinator). Herdr sends on the arguments after `--`, but Herdr does not select the model for Limen. Do not depend on old Pi project settings or a global default model.
 
 ### Start a worker
 
@@ -194,10 +194,10 @@ limen spawn --engine claude --model opus --thinking high \
 - **Permissions.** The job starts with `--permission-mode bypassPermissions`, because no person can answer a permission request.
 - **Guidance.** Limen writes the role preamble and the project guidance to `claude-system.md` in the job folder and gives that file to Claude Code as an added system prompt. The first prompt holds the turn cue, the task note request and the task. The job gets the turn cue one time, in that prompt.
 - **Turns.** Limen writes each prompt to the standard input of Claude Code. After the first clean turn, Limen sends the note check. After a steer that follows the note check, Limen sends the note check one more time. The message of the last turn is the job result. Then Limen closes the input and Claude Code exits. There is no `finish` tool.
-- **Background work.** A turn can end while a background command or a subagent still runs. Limen then waits for the turn that Claude Code starts when that work ends, and sends the note check after it. The wait is 10 minutes or less (`LIMEN_BACKGROUND_WAIT_MS`, or `backgroundWait` in the [plant limits file](jobs.md#limits)). After that time, the job continues to its note check while the work still runs.
+- **Background work.** A turn can end while a background command or a subagent still runs. Limen then waits for the turn that Claude Code starts when that work ends, and sends the note check after it. Each wait is 10 minutes or less (`LIMEN_BACKGROUND_WAIT_MS`, or `backgroundWait` in the [plant limits file](jobs.md#limits)). After that time, the job continues to its note check while the work still runs. When background work still runs after the last turn, Limen ends Claude Code, and the message of that turn is the result. A command that runs in the background proves no exit code for the note check.
 - **Steer.** `limen steer` works. A steer that arrives during a tool call reaches the agent after that tool call, in the same turn. A steer that arrives while the agent writes text gets a turn of its own. A steer that arrives after the note check gets a turn, and then the agent writes its note check and its handoff again. After the last turn ends, `limen steer` refuses a steer; a steer that `limen steer` accepts in the same instant as that end is lost.
 - **Continue.** `limen continue` starts Claude Code with `--resume <session id> --fork-session`. The new job keeps the conversation of the parent and gets a session id of its own. Claude Code keeps its own transcript under `~/.claude/projects/`; a continue needs that transcript on the same seat.
-- **Transcript.** Limen writes the turns of the job to `session/` in the job folder, in the shape of a Pi transcript. `limen jobs` reads the model, the token counts and the proof of shell commands from that file. The file name ends in the Claude Code session id.
+- **Transcript.** Limen writes the turns of the job to `session/` in the job folder, in the shape of a Pi transcript. The transcript leaves out the turns of subagents, so the token counts and the proof of shell commands leave them out. `limen jobs` reads the model, the token counts and the proof of shell commands from that file. The file name ends in the Claude Code session id.
 - **Skills.** Claude Code reads project skills from `.claude/skills/`. It does not read `.agents/skills/`.
 
 ### A Claude Code coordinator
@@ -223,7 +223,7 @@ Claude Code can be the coordinator. It loads no Limen extension, so two steps gi
 - In Herdr: start the coordinator with `herdr agent start <name> --kind claude -- --settings ~/.claude/limen-coordinator.json --append-system-prompt "$(limen context)"`. `limen spawn` records the pane, and the finish of the job types its wake into that pane. Herdr refuses the wake while the pane shows a permission request or a question; Limen tries 2 times, then the wake is lost and `limen jobs <id>` shows the result.
 - Outside Herdr: run `limen wait <id>` as a background shell command. Claude Code starts a new turn when that command exits. Do not set `LIMEN_COORDINATOR=1`, because `limen wait` then refuses a running job.
 
-The status footer and the `/limen` command of the Pi wake hook are not available in Claude Code. The reminders that the communication hook adds after a write, an edit or a failed tool call are not available.
+The status footer and the `/limen` command of the Pi wake hook are not available in Claude Code. The reminders that the communication hook adds after a write, an edit or a failed turn are not available.
 
 ## Adjacent-repository workspaces
 

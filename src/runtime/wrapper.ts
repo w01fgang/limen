@@ -252,7 +252,7 @@ export async function runInternalJob(): Promise<void> {
 		env: childEnvironment,
 	});
 	if (claude && child.stdin) {
-		claude.start(child.stdin);
+		claude.start(child.stdin, (signal) => void child.kill(signal));
 	}
 	// A pipe can cut a multi-byte UTF-8 letter between two chunks; the stream's decoder keeps the cut bytes for the next one.
 	child.stdout?.setEncoding("utf8");
@@ -374,6 +374,8 @@ export async function runInternalJob(): Promise<void> {
 	}, steerAt);
 	const result = await outcome;
 	claude?.stop();
+	// Limen's own signal to Claude Code is a normal end of the job.
+	const left = claude?.left() ?? false;
 	clearTimeout(timeout);
 	clearTimeout(deadlineSteer);
 	clearInterval(stallTimer);
@@ -388,11 +390,11 @@ export async function runInternalJob(): Promise<void> {
 	}
 	if (exhausted) {
 		await exhaustionTermination;
-	} else if (stopRequested || result.signal === "SIGTERM" || result.signal === "SIGKILL") {
+	} else if (stopRequested || (!left && (result.signal === "SIGTERM" || result.signal === "SIGKILL"))) {
 		await finalizeJob(jobDir, "stopped", "process group interrupted", shutdownDeadline);
 	} else if (result.error) {
 		await finalizeJob(jobDir, "failed", result.error.message);
-	} else if (result.code === 0) {
+	} else if (result.code === 0 || left) {
 		// A `finish` handoff already in `result` outranks the words the model wrote after it.
 		if (seen.assistant && !(await textFile(`${jobDir}/result`))) {
 			await atomicWrite(`${jobDir}/result`, `${seen.assistant}\n`).catch(() => {});

@@ -17,6 +17,7 @@ const SESSION_FILE = /_([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/;
 const RESULT_TEXT_CHARS = 20_000;
 // A forgotten server never ends, so a turn's wait for background work has an end.
 const BACKGROUND_WAIT_MS = 10 * 60_000;
+const KILL_AFTER_MS = 5_000;
 // The job result is the last message, and the note check asks for one more message after the handoff.
 const HANDOFF = 'That final message is the whole handoff of this job: give your handoff again, then the "Note check".';
 /** Variables of the Claude Code session that ran `limen`; a job of any engine is a session of its own and must not inherit them. */
@@ -29,9 +30,11 @@ type Pending = { readonly id: string; readonly model: string; readonly usage: Us
 export type ClaudeJob = {
 	readonly args: string[];
 	readonly read: StreamInterpreter;
-	/** Sends the first prompt and starts the steer watch. */
-	start(stdin: Writable): void;
+	/** Sends the first prompt and starts the steer watch; `kill` signals the Claude Code process. */
+	start(stdin: Writable, kill: (signal: NodeJS.Signals) => void): void;
 	stop(): void;
+	/** True when Limen ended Claude Code itself, because background work still ran at the end of the job. */
+	left(): boolean;
 };
 
 /** What `--engine claude` cannot do, said before any job exists. */
@@ -145,7 +148,9 @@ function parentSession(jobDir: string): string | undefined {
 function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "args"> {
 	const transcript = claudeTranscript(jobDir);
 	const log = (line: string) => appendFileSync(join(jobDir, "log"), `[limen ${new Date().toISOString()}] ${line}\n`);
-	const background = backgroundHold(log);
+	const background = backgroundHold(log, transcript.detached);
+	let kill: (signal: NodeJS.Signals) => void = () => {};
+	let left = false;
 	let stdin: Writable | undefined;
 	let steers: ReturnType<typeof watchSteerInbox>;
 	let checked = false;
@@ -167,12 +172,18 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 		steers?.stop();
 		stdin?.end();
 	};
+	const leave = () => {
+		left ||= endBackground(background.running(), log, kill);
+		end();
+	};
 	const turnEnded = (failed: boolean) => {
 		try {
 			if (failed) {
-				return end();
+				return leave();
 			}
 			if (background.holds(() => turnEnded(false))) {
+				// Work that starts after the note check ends in a turn of its own, so the handoff is due again.
+				handoffDue ||= checked;
 				return;
 			}
 			if (!checked) {
@@ -194,9 +205,9 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 				handoffDue = false;
 				return send(`${noteCheck(jobDir, false)}\n${HANDOFF}`);
 			}
-			end();
+			leave();
 		} catch {
-			end();
+			leave();
 		}
 	};
 	return {
@@ -205,24 +216,26 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 				background.clear();
 				transcript.open(session, model);
 			},
-			background: background.count,
+			background,
 			prompted() {
 				taken += 1;
 			},
 			turnEnded,
 			transcript,
 		}),
-		start(input) {
+		start(input, signal) {
 			stdin = input;
+			kill = signal;
 			// The wrapper learns of a closed pipe from the process exit.
 			input.on("error", () => {});
 			send(firstPrompt);
 			steers = watchSteerInbox(jobDir, (steer) => {
-				send(steer);
+				send(asPrompt(steer));
 				handoffDue = checked;
 			});
 		},
 		stop: end,
+		left: () => left,
 	};
 }
 
@@ -230,8 +243,7 @@ type Turns = {
 	readonly transcript: ReturnType<typeof claudeTranscript>;
 	/** A new turn: the end of this one decides again. */
 	turnStarted(session: string, model: string): void;
-	/** How many background commands and subagents run now. */
-	background(running: number): void;
+	readonly background: ReturnType<typeof backgroundHold>;
 	/** Claude Code printed a prompt of the wrapper back: a turn took it. */
 	prompted(): void;
 	turnEnded(failed: boolean): void;
@@ -245,11 +257,12 @@ function claudeReader(jobDir: string, turns: Turns): StreamInterpreter {
 		if (line.type === "system") {
 			return systemLine(line, turns);
 		}
+		if (line.parent_tool_use_id) {
+			return subagentLine(line);
+		}
 		if (line.type === "assistant") {
 			const message = fields(line.message);
-			const events = message.model === "<synthetic>" ? [syntheticText(message)] : turns.transcript.assistant(message);
-			// A subagent's text is no reply of the job, so it never becomes the result.
-			return line.parent_tool_use_id ? events.filter((said) => said.kind !== "assistant") : events;
+			return message.model === "<synthetic>" ? [syntheticText(message)] : turns.transcript.assistant(message);
 		}
 		if (line.type === "user") {
 			if (line.isReplay === true) {
@@ -276,7 +289,11 @@ function claudeReader(jobDir: string, turns: Turns): StreamInterpreter {
 
 function systemLine(line: Fields, turns: Turns): StreamEvent | undefined {
 	if (line.subtype === "background_tasks_changed") {
-		turns.background(parts(line.tasks).length);
+		turns.background.listed(parts(line.tasks).map((task) => text(task.task_id)));
+		return;
+	}
+	if (line.subtype === "task_started") {
+		turns.background.started(text(line.task_id), text(line.tool_use_id));
 		return;
 	}
 	if (line.subtype === "init") {
@@ -286,26 +303,58 @@ function systemLine(line: Fields, turns: Turns): StreamEvent | undefined {
 }
 
 /**
+ * A subagent's lines show what the job does. They are no turn of the job, so its transcript, its result and its proof
+ * of shell commands leave them out.
+ */
+function subagentLine(line: Fields): StreamEvent | StreamEvent[] {
+	const calls = parts(fields(line.message).content).filter((part) => part.type === "tool_use");
+	if (!calls.length) {
+		return { kind: "activity", name: line.type === "user" ? "wait" : "think" };
+	}
+	return calls.map((part) => {
+		const detail = toolDetail(part.input);
+		return { kind: "tool", name: text(part.name).toLowerCase() || "tool", ...(detail ? { detail } : {}) };
+	});
+}
+
+/**
  * Holds a turn end while a background command or subagent runs, so the note check and the handoff come after that work.
  * A forgotten server never ends, so the hold has a limit; after it, no later turn end waits.
  */
-function backgroundHold(log: (line: string) => void) {
-	let running = 0;
+function backgroundHold(log: (line: string) => void, detached: (toolUse: string) => void) {
+	let running: string[] = [];
+	const calls = new Map<string, string>();
 	let expired = false;
 	let timer: NodeJS.Timeout | undefined;
+	// A call that runs in the background answers before its command ends, so it proves no exit 0. Claude Code also
+	// moves a call there at its timeout.
+	const mark = () => {
+		for (const task of running) {
+			const call = calls.get(task);
+			if (call) {
+				detached(call);
+			}
+		}
+	};
 	return {
-		count(tasks: number): void {
+		listed(tasks: string[]): void {
 			running = tasks;
+			mark();
 		},
+		started(task: string, toolUse: string): void {
+			calls.set(task, toolUse);
+			mark();
+		},
+		running: (): number => running.length,
 		clear(): void {
 			clearTimeout(timer);
 		},
 		/** True while the turn end waits; `resume` runs when the limit passes with no new turn. */
 		holds(resume: () => void): boolean {
-			if (running === 0 || expired) {
+			if (running.length === 0 || expired) {
 				return false;
 			}
-			log(`waiting for ${running} background task(s)`);
+			log(`waiting for ${running.length} background task(s)`);
 			clearTimeout(timer);
 			timer = setTimeout(
 				() => {
@@ -320,6 +369,20 @@ function backgroundHold(log: (line: string) => void) {
 	};
 }
 
+/** Claude Code stays alive while background work runs, also after its input closes; true when this ended it. */
+function endBackground(running: number, log: (line: string) => void, kill: (signal: NodeJS.Signals) => void): boolean {
+	if (running === 0) {
+		return false;
+	}
+	log(`ending Claude Code; ${running} background task(s) still run`);
+	kill("SIGTERM");
+	setTimeout(() => kill("SIGKILL"), KILL_AFTER_MS).unref();
+	return true;
+}
+
+/** A leading slash would run a Claude Code command. */
+const asPrompt = (steer: string): string => (steer.startsWith("/") ? `Steer: ${steer}` : steer);
+
 /** Claude Code writes an error text as a message of the model `<synthetic>`: no API call made it, so it is no turn. */
 function syntheticText(message: Fields): StreamEvent {
 	const said = parts(message.content).map((part) => text(part.text).trim());
@@ -333,8 +396,8 @@ function resultFailure(line: Fields): string {
 		return "";
 	}
 	const detail = text(line.result).replace(/\s+/g, " ").trim().slice(0, 200);
-	const subtype = text(line.subtype) || "error";
-	return `error: ${detail && subtype === "success" ? detail : [subtype, detail].filter(Boolean).join(": ")}`;
+	const subtype = line.subtype === "success" ? "" : text(line.subtype);
+	return `error: ${[subtype, detail].filter(Boolean).join(": ") || "turn failed"}`;
 }
 
 /**
@@ -351,16 +414,7 @@ function claudeTranscript(jobDir: string) {
 	let flushed = "";
 	const tools = new Map<string, string>();
 	const background = new Set<string>();
-	const write = (entry: Fields) => {
-		if (!file) {
-			return;
-		}
-		try {
-			appendFileSync(file, `${JSON.stringify({ timestamp: new Date().toISOString(), ...entry })}\n`);
-		} catch {
-			// The transcript is a record; a line that cannot be written must not hold the turn.
-		}
-	};
+	const write = (entry: Fields) => file && appendEntry(file, entry);
 	const flush = (total?: number) => {
 		if (!pending) {
 			return;
@@ -383,6 +437,7 @@ function claudeTranscript(jobDir: string) {
 			file = join(jobDir, "session", `${new Date().toISOString().replace(/[:.]/g, "-")}_${session}.jsonl`);
 			write({ type: "model_change", provider: "anthropic", modelId: model });
 		},
+		detached: (toolUse: string): void => void background.add(toolUse),
 		assistant(message: Fields): StreamEvent[] {
 			const id = text(message.id);
 			if (pending && pending.id !== id) {
@@ -399,7 +454,7 @@ function claudeTranscript(jobDir: string) {
 			for (const part of parts(message.content)) {
 				if (part.type === "text" && text(part.text).trim()) {
 					pending.content.push({ type: "text", text: text(part.text) });
-					// The job result is the last assistant event, so it holds every text block of the message so far.
+					// The job result is the last assistant event, so it holds the message's text since its last tool result.
 					const said = pending.content.filter((block) => block.type === "text").map((block) => text(block.text).trim());
 					events.push({ kind: "assistant", text: said.join("\n\n") });
 				} else if (part.type === "tool_use") {
@@ -443,6 +498,14 @@ function claudeTranscript(jobDir: string) {
 			turnOutput = 0;
 		},
 	};
+}
+
+function appendEntry(file: string, entry: Fields): void {
+	try {
+		appendFileSync(file, `${JSON.stringify({ timestamp: new Date().toISOString(), ...entry })}\n`);
+	} catch {
+		// The transcript is a record; a line that cannot be written must not hold the turn.
+	}
 }
 
 function usageOf(usage: Fields): Usage {
