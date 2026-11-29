@@ -5,6 +5,7 @@ import { sessionContext } from "../../hook/communication.ts";
 import { watchSteerInbox } from "../job/steer-inbox.ts";
 import { noteCheck, noteStart, recordNote } from "../job/task-note.ts";
 import { readOptional } from "../project/inherit.ts";
+import { limitMs } from "../project/limits.ts";
 import { type StreamEvent, type StreamInterpreter, toolDetail } from "./stream.ts";
 
 // Claude Code runs headless: the wrapper writes each user turn as one JSON line to its stdin and reads its
@@ -14,6 +15,8 @@ import { type StreamEvent, type StreamInterpreter, toolDetail } from "./stream.t
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const SESSION_FILE = /_([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/;
 const RESULT_TEXT_CHARS = 20_000;
+// A forgotten server never ends, so a turn's wait for background work has an end.
+const BACKGROUND_WAIT_MS = 10 * 60_000;
 // The job result is the last message, and the note check asks for one more message after the handoff.
 const HANDOFF = 'That final message is the whole handoff of this job: give your handoff again, then the "Note check".';
 /** Variables of the Claude Code session that ran `limen`; a job of any engine is a session of its own and must not inherit them. */
@@ -47,8 +50,9 @@ export function preflightClaude(
 	if (grouped) {
 		throw new Error("--engine claude cannot join a group; spawn it outside the group");
 	}
-	if (options.provider) {
-		throw new Error("--engine claude has no provider; omit --provider (--model names a Claude model or alias)");
+	// Claude Code has one provider; a route that names all four flags names it, and the command line takes none.
+	if (options.provider && options.provider !== "anthropic") {
+		throw new Error("--engine claude takes only --provider anthropic (--model names a Claude model or alias)");
 	}
 	if (options.extensions?.length) {
 		throw new Error("--engine claude loads no Pi or OMP extension; omit --extension");
@@ -133,28 +137,33 @@ function parentSession(jobDir: string): string | undefined {
 
 /**
  * Drives one job. After the first clean turn the worker gets its task note to check; the turn after that is the
- * handoff. A steer after the check gets its turn, then the check and the handoff request go out again. A prompt that still waits for its turn, or a steer that waits when a turn ends, keeps the input open.
- * Then stdin closes and Claude Code exits.
+ * handoff. A steer after the check gets its turn, then the check and the handoff request go out again. A prompt that
+ * still waits for its turn, or a steer that waits when a turn ends, keeps the input open. A turn that ends while a
+ * background command or subagent runs waits for the turn that Claude Code starts when that work ends. Then stdin
+ * closes and Claude Code exits.
  */
 function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "args"> {
 	const transcript = claudeTranscript(jobDir);
+	const log = (line: string) => appendFileSync(join(jobDir, "log"), `[limen ${new Date().toISOString()}] ${line}\n`);
+	const background = backgroundHold(log);
 	let stdin: Writable | undefined;
 	let steers: ReturnType<typeof watchSteerInbox>;
 	let checked = false;
 	let handoffDue = false;
 	let sent = 0;
 	let taken = 0;
-	let noteSeen = readOptional(join(jobDir, "note.md"));
 	const send = (text: string) => {
 		if (!stdin?.writable) {
 			throw new Error("the Claude Code session takes no more input");
 		}
+		background.clear();
 		stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`);
 		sent += 1;
 	};
 	const end = () => {
 		// `limen steer` waits for this file; without it a late steer is refused.
 		rmSync(join(jobDir, "steer", "ready"), { force: true });
+		background.clear();
 		steers?.stop();
 		stdin?.end();
 	};
@@ -163,9 +172,12 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 			if (failed) {
 				return end();
 			}
+			if (background.holds(() => turnEnded(false))) {
+				return;
+			}
 			if (!checked) {
 				checked = true;
-				appendFileSync(join(jobDir, "log"), `[limen ${new Date().toISOString()}] note check sent\n`);
+				log("note check sent");
 				return send(`${noteCheck(jobDir, false)}\n${HANDOFF}`);
 			}
 			// A steer that arrives while the agent writes text waits for a turn of its own; that turn ends later.
@@ -188,38 +200,18 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 		}
 	};
 	return {
-		read(event) {
-			const line = fields(event);
-			if (line.type === "system" && line.subtype === "init") {
-				transcript.open(text(line.session_id), text(line.model));
-				return { kind: "activity", name: "think" };
-			}
-			if (line.type === "assistant") {
-				const message = fields(line.message);
-				return message.model === "<synthetic>" ? [syntheticText(message)] : transcript.assistant(message);
-			}
-			if (line.type === "user") {
-				if (line.isReplay === true) {
-					taken += 1;
-					return;
-				}
-				const results = transcript.toolResults(fields(line.message));
-				if (!results) {
-					return;
-				}
-				noteSeen = recordNote(jobDir, noteSeen);
-				return { kind: "activity", name: "wait" };
-			}
-			if (line.type !== "result") {
-				return;
-			}
-			transcript.result(fields(line.usage));
-			const failure = resultFailure(line);
-			turnEnded(Boolean(failure));
-			return failure
-				? { kind: "assistant", text: text(line.result), stopReason: failure }
-				: { kind: "activity", name: "wait" };
-		},
+		read: claudeReader(jobDir, {
+			turnStarted(session, model) {
+				background.clear();
+				transcript.open(session, model);
+			},
+			background: background.count,
+			prompted() {
+				taken += 1;
+			},
+			turnEnded,
+			transcript,
+		}),
 		start(input) {
 			stdin = input;
 			// The wrapper learns of a closed pipe from the process exit.
@@ -231,6 +223,100 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 			});
 		},
 		stop: end,
+	};
+}
+
+type Turns = {
+	readonly transcript: ReturnType<typeof claudeTranscript>;
+	/** A new turn: the end of this one decides again. */
+	turnStarted(session: string, model: string): void;
+	/** How many background commands and subagents run now. */
+	background(running: number): void;
+	/** Claude Code printed a prompt of the wrapper back: a turn took it. */
+	prompted(): void;
+	turnEnded(failed: boolean): void;
+};
+
+/** Reads one line of Claude Code's stream: what the job record shows, and what the session must know. */
+function claudeReader(jobDir: string, turns: Turns): StreamInterpreter {
+	let noteSeen = readOptional(join(jobDir, "note.md"));
+	return (event) => {
+		const line = fields(event);
+		if (line.type === "system") {
+			return systemLine(line, turns);
+		}
+		if (line.type === "assistant") {
+			const message = fields(line.message);
+			const events = message.model === "<synthetic>" ? [syntheticText(message)] : turns.transcript.assistant(message);
+			// A subagent's text is no reply of the job, so it never becomes the result.
+			return line.parent_tool_use_id ? events.filter((said) => said.kind !== "assistant") : events;
+		}
+		if (line.type === "user") {
+			if (line.isReplay === true) {
+				turns.prompted();
+				return;
+			}
+			if (!turns.transcript.toolResults(fields(line.message))) {
+				return;
+			}
+			noteSeen = recordNote(jobDir, noteSeen);
+			return { kind: "activity", name: "wait" };
+		}
+		if (line.type !== "result") {
+			return;
+		}
+		turns.transcript.result(fields(line.usage));
+		const failure = resultFailure(line);
+		turns.turnEnded(Boolean(failure));
+		return failure
+			? { kind: "assistant", text: text(line.result), stopReason: failure }
+			: { kind: "activity", name: "wait" };
+	};
+}
+
+function systemLine(line: Fields, turns: Turns): StreamEvent | undefined {
+	if (line.subtype === "background_tasks_changed") {
+		turns.background(parts(line.tasks).length);
+		return;
+	}
+	if (line.subtype === "init") {
+		turns.turnStarted(text(line.session_id), text(line.model));
+		return { kind: "activity", name: "think" };
+	}
+}
+
+/**
+ * Holds a turn end while a background command or subagent runs, so the note check and the handoff come after that work.
+ * A forgotten server never ends, so the hold has a limit; after it, no later turn end waits.
+ */
+function backgroundHold(log: (line: string) => void) {
+	let running = 0;
+	let expired = false;
+	let timer: NodeJS.Timeout | undefined;
+	return {
+		count(tasks: number): void {
+			running = tasks;
+		},
+		clear(): void {
+			clearTimeout(timer);
+		},
+		/** True while the turn end waits; `resume` runs when the limit passes with no new turn. */
+		holds(resume: () => void): boolean {
+			if (running === 0 || expired) {
+				return false;
+			}
+			log(`waiting for ${running} background task(s)`);
+			clearTimeout(timer);
+			timer = setTimeout(
+				() => {
+					expired = true;
+					log("background wait ended; work still runs");
+					resume();
+				},
+				limitMs("backgroundWait", BACKGROUND_WAIT_MS),
+			);
+			return true;
+		},
 	};
 }
 

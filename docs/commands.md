@@ -20,7 +20,7 @@ limen spawn --engine <engine> --provider <provider> --model <model> --thinking <
 limen spawn --engine <engine> --provider <provider> --model <model> --thinking <level> --review --detached --branch B --label L [--base REF] [--head REF] "instruction"
 limen continue <id|suffix|label> "follow-up instruction" [--review] [--label L] [--engine pi|omp|claude] [--provider P] [--model M] [--thinking T] [--tab|--detached] [--timeout D] [--priority 1|2|3] [--extension PATH ...]
 limen spawn --engine devin [--provider macos|linux] [--model MODE] "instruction" [--label L] [--branch B] [--timeout 20m] [--task-file F|-]
-limen spawn --engine claude [--model MODEL] [--thinking low|medium|high|xhigh|max] "instruction" [--label L] [--branch B] [--timeout 20m] [--task-file F|-]
+limen spawn --engine claude [--provider anthropic] [--model MODEL] [--thinking low|medium|high|xhigh|max] "instruction" [--label L] [--branch B] [--timeout 20m] [--task-file F|-]
 limen context [--cue]
 ```
 
@@ -38,7 +38,7 @@ Only paths are retained, not extension source or dependency versions. Later edit
 
 **Devin cloud jobs.** `--engine devin` runs the job as a Devin cloud session: `--provider` names the platform (`macos` or `linux`) and `--model` the Devin mode. The job pushes its branch to `origin`, follows the session into its log, and fast-forwards the worktree from the pushed branch when the session finishes; Devin's last message is the result. It runs detached only: spawn refuses `--tab`, `--thinking` and `--extension`, and `continue` and group teams refuse the engine. `limen stop` and the timeout terminate the session. Credentials, limits and failure reasons: [Devin cloud jobs](setup.md#devin-cloud-jobs).
 
-**Claude Code jobs.** `--engine claude` runs the job as headless Claude Code on the seat: `--model` names a Claude model or alias and `--thinking` the effort. It runs detached only: spawn refuses `--tab`, `--provider` and `--extension`, and group teams refuse the engine. `steer` and `continue` work. Sign-in, isolation and the turn sequence: [Claude Code jobs](setup.md#claude-code-jobs).
+**Claude Code jobs.** `--engine claude` runs the job as headless Claude Code on the seat: `--model` names a Claude model or alias and `--thinking` the effort. It runs detached only: spawn refuses `--tab` and `--extension`, and group teams refuse the engine. `--provider` is optional and takes only `anthropic`. `steer` and `continue` work. Sign-in, isolation and the turn sequence: [Claude Code jobs](setup.md#claude-code-jobs).
 
 **Coordinator guidance.** `limen context` prints the stable coordinator guidance for an agent that loads no Limen extension. `limen context --cue` answers a Claude Code `UserPromptSubmit` hook with the turn cue. See [A Claude Code coordinator](setup.md#a-claude-code-coordinator).
 

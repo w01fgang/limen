@@ -54,7 +54,7 @@ test("each spawn refusal exits 1, names its cause and leaves no job, worktree or
 		[["--engine", "devin", "--provider", "windows", "work"], "macos or linux"],
 		[["--engine", "devin", "work"], "DEVIN_API_KEY"],
 		[["--engine", "claude", "--tab", "work"], "detached only"],
-		[["--engine", "claude", "--provider", "anthropic", "work"], "has no provider"],
+		[["--engine", "claude", "--provider", "openai-codex", "work"], "takes only --provider anthropic"],
 		[["--engine", "claude", "--extension", "x.ts", "work"], "loads no Pi or OMP extension"],
 		[["--engine", "claude", "--thinking", "minimal", "work"], "low, medium, high, xhigh, max"],
 	];

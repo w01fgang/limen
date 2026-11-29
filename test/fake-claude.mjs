@@ -7,7 +7,8 @@
 //   tool <command> (a Bash call; consecutive tools are one message; `false` ends in an error) · say <text> ·
 //   block (waits for one write to the FIFO fake-gate; a user line that arrives meanwhile joins this turn, as during a
 //   tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) ·
-//   error (the turn ends with an error result) · fail <code> (exits at once)
+//   error (the turn ends with an error result) · fail <code> (exits at once) ·
+//   background (a task runs after this turn; one write to the FIFO ends it and starts a turn of its own)
 // A later turn replies `reply: <first line of its prompt>`. Records, in the job folder: fake-argv.json,
 // fake-env.json (variable names), fake-inputs.jsonl (each user line's text, whether it joined a running turn, and whether stdin had closed when its turn
 // started). Each prompt is printed back as a `user` line with `isReplay` when a turn takes it.
@@ -93,6 +94,14 @@ async function turn(prompt, first) {
 			joining = word === "block";
 			await block();
 			joining = false;
+		} else if (word === "background") {
+			emit({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "task_1" }] });
+			background = block().then(() => {
+				emit({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+				// A real notification turn answers no prompt: no replayed user line.
+				emit({ type: "system", subtype: "init", model });
+				emit({ type: "result", subtype: "success", is_error: false, result: "task ended", usage: {} });
+			});
 		} else if (word === "error") {
 			failed = true;
 		} else if (word === "fail") {
@@ -114,6 +123,8 @@ async function turn(prompt, first) {
 }
 
 let busy = false;
+// Like Claude Code, the process outlives a closed stdin until its background task ends.
+let background;
 let joining = false;
 let closed = false;
 let turns = 0;
@@ -134,6 +145,7 @@ async function pump() {
 		await turn(text, turns === 1);
 	}
 	busy = false;
+	await background;
 	if (closed) {
 		process.stdout.write("", () => process.exit(0));
 	}

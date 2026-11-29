@@ -55,6 +55,16 @@ test("a claude job runs without the user's settings, asks no permission, and tak
 	assert.ok(seen.includes("LIMEN_JOB_ID"));
 });
 
+test("a claude job takes the four-flag route of a board, and with its provider kept off the command line", () => {
+	const route = [...FLAGS, "--provider", "anthropic", "--model", "opus", "--thinking", "high"];
+	const id = spawnJob(p, "fake: say routed", route);
+	assert.equal(waitJob(p, id), "done");
+	assert.deepEqual(
+		[after_(id, "--model"), after_(id, "--effort"), argv(id).includes("--provider")],
+		["opus", "high", false],
+	);
+});
+
 test("a claude transcript counts each API message once and proves only the shell call that exited 0", () => {
 	const run = limen(p, ["jobs", first]).stdout;
 	assert.match(run, /tokens 3 turns · input 6 · output 302 · cache read 200 · cache write 100/);
@@ -91,6 +101,23 @@ test("a steer that arrives while a claude job writes text gets its own turn, and
 	const [, steer, check] = inputs(id);
 	assert.deepEqual([steer?.text.startsWith("turn left"), steer?.joined, check?.closed], [true, false, false]);
 	assert.match(jobFile(p, id, "result"), /^reply: \[limen\] No note exists in /);
+});
+
+test("a claude job holds its note check until its background work ends, and stops waiting at the limit", async () => {
+	const id = spawnJob(p, "fake: background\nfake: say started", FLAGS);
+	const dir = jobDir(p, id);
+	await until(dir, () => existsSync(join(dir, "fake-blocked-1")));
+	await until(dir, () => jobFile(p, id, "log").includes("waiting for 1 background task(s)"));
+	assert.equal(inputs(id).length, 1, "no note check while the work runs");
+	await plant.release(dir);
+	assert.equal(waitJob(p, id), "done");
+	assert.equal(inputs(id).length, 2);
+	const env = { LIMEN_BACKGROUND_WAIT_MS: "200" };
+	const left = spawnJob(p, "fake: background\nfake: say started", FLAGS, { env });
+	await until(jobDir(p, left), () => jobFile(p, left, "log").includes("note check sent"));
+	await plant.release(jobDir(p, left));
+	assert.equal(waitJob(p, left), "done");
+	assert.ok(jobFile(p, left, "log").includes("background wait ended"));
 });
 
 test("continue forks the parent's Claude Code session and keeps both transcripts", () => {
