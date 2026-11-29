@@ -14,7 +14,6 @@ An operator who uses only Claude Code can do each thing that an operator of Pi o
 - A group team on Claude Code.
 - `limen github` jobs on Claude Code. They need `--tab` first.
 - A Claude Code coordinator: the status footer, the `/limen` command, and the reminders after a write, an edit or a failed turn.
-- `src/runtime/claude.ts`: a turn that ends in an error while a steer waits can let the steer turn record the job as `done` with no note check.
 - `src/runtime/claude.ts`: background work that ends during the last turn can start one more turn, and its reply replaces the handoff.
 - `src/runtime/claude.ts`: when Claude Code ignores SIGTERM for 5 seconds, SIGKILL can leave a background process alive.
 

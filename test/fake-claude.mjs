@@ -3,12 +3,10 @@
 // The first prompt is a script; a line that starts with `fake: ` is one step:
 //   tool <command> (a Bash call; consecutive tools are one message; `false` ends in an error) · say <text> ·
 //   block (waits for one write to the FIFO fake-gate; a user line that arrives meanwhile joins this turn, as during a
-//   tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) ·
-//   error (the turn ends with an error result) · fail <code> (exits at once) ·
+//   tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) · error (the turn ends with an error result) · fail <code> (exits at once) ·
 //   background [command] (a Bash call moves to the background and answers ok; one write to the FIFO ends it and
 //   starts a turn of its own) · subagent <command> (a subagent's text and Bash call) · late (background in turn two)
-// A later turn replies `reply: <first line of its prompt>`. The job folder gets fake-argv.json, fake-env.json (variable
-// names) and fake-inputs.jsonl. Each prompt is printed back with `isReplay` when a turn takes it.
+// A later turn replies `reply: <first line of its prompt>`. The job folder gets fake-argv.json, fake-env.json (variable names) and fake-inputs.jsonl. Each prompt is printed back with `isReplay` when a turn takes it.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, createReadStream, existsSync, writeFileSync } from "node:fs";

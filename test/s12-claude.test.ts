@@ -1,6 +1,4 @@
-// S12 · Claude Code engine. A claude job runs headless Claude Code (the plant's fake plays it) with the wrapper on its
-// stdin: the task, then the note check once, then a steer that waits; the last message is the result. Its transcript
-// has Pi's shape, so usage and the proof of shell commands read it. `continue` forks the parent's Claude Code session.
+// S12 · Claude Code engine. The plant's fake plays headless Claude Code; the job's transcript has Pi's shape.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -141,8 +139,12 @@ test("continue forks the parent's Claude Code session and keeps both transcripts
 	assert.deepEqual([sessions(id).length, sessions(id)[0]], [2, sessions(first)[0]]);
 });
 
-test("a claude turn that ends in an error fails the job and sends no note check", () => {
-	const id = spawnJob(p, "fake: error", FLAGS);
+test("a claude turn that ends in an error fails the job, also when a steer waits, and sends no note check", async () => {
+	const id = spawnJob(p, "fake: write\nfake: error", FLAGS);
+	await until(jobDir(p, id), () => existsSync(join(jobDir(p, id), "fake-blocked-1")));
+	assert.equal(limen(p, ["steer", id, "turn left"]).status, 0);
+	await until(jobDir(p, id), () => readdirSync(join(jobDir(p, id), "steer/delivered")).length === 1);
+	await plant.release(jobDir(p, id));
 	assert.equal(waitJob(p, id), "failed");
 	assert.equal(jobFile(p, id, "stop-reason"), "error: error_during_execution");
 	assert.equal(inputs(id).length, 1);

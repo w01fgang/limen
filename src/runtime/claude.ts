@@ -172,14 +172,15 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 		steers?.stop();
 		stdin?.end();
 	};
-	const leave = () => {
-		left ||= endBackground(background.running(), log, kill);
+	const leave = (why = stillRuns(background.running())) => {
+		left ||= endNow(why, log, kill);
 		end();
 	};
 	const turnEnded = (failed: boolean) => {
 		try {
 			if (failed) {
-				return leave();
+				// A steer that waits would run after the error and clear it.
+				return leave(sent > taken ? "a steer waits after a failed turn" : undefined);
 			}
 			if (background.holds(() => turnEnded(false))) {
 				// Work that starts after the note check ends in a turn of its own, so the handoff is due again.
@@ -378,12 +379,15 @@ function backgroundHold(log: (line: string) => void, detached: (toolUse: string)
 	};
 }
 
-/** Claude Code stays alive while background work runs, also after its input closes; true when this ended it. */
-function endBackground(running: number, log: (line: string) => void, kill: (signal: NodeJS.Signals) => void): boolean {
-	if (running === 0) {
+/** Claude Code stays alive while background work runs, also after its input closes. */
+const stillRuns = (running: number): string => (running ? `${running} background task(s) still run` : "");
+
+/** Ends Claude Code when `why` names a reason; true when it did. */
+function endNow(why: string, log: (line: string) => void, kill: (signal: NodeJS.Signals) => void): boolean {
+	if (!why) {
 		return false;
 	}
-	log(`ending Claude Code; ${running} background task(s) still run`);
+	log(`ending Claude Code; ${why}`);
 	kill("SIGTERM");
 	setTimeout(() => kill("SIGKILL"), KILL_AFTER_MS).unref();
 	return true;
