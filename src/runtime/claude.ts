@@ -33,7 +33,7 @@ export type ClaudeJob = {
 	/** Sends the first prompt and starts the steer watch; `kill` signals the Claude Code process. */
 	start(stdin: Writable, kill: (signal: NodeJS.Signals) => void): void;
 	stop(): void;
-	/** True when Limen ended Claude Code itself, because background work still ran at the end of the job. */
+	/** True when Limen ended Claude Code itself: background work or a waiting prompt outlived the last turn. */
 	left(): boolean;
 };
 
@@ -143,7 +143,7 @@ function parentSession(jobDir: string): string | undefined {
  * handoff. A steer after the check gets its turn, then the check and the handoff request go out again. A prompt that
  * still waits for its turn, or a steer that waits when a turn ends, keeps the input open. A turn that ends while a
  * background command or subagent runs waits for the turn that Claude Code starts when that work ends. Then stdin
- * closes and Claude Code exits.
+ * closes and Claude Code exits. A failed turn ends the job at once, also when a prompt waits.
  */
 function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "args"> {
 	const transcript = claudeTranscript(jobDir);
@@ -180,7 +180,7 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 		try {
 			if (failed) {
 				// A steer that waits would run after the error and clear it.
-				return leave(sent > taken ? "a steer waits after a failed turn" : undefined);
+				return leave(sent > taken ? "a prompt waits after a failed turn" : undefined);
 			}
 			if (background.holds(() => turnEnded(false))) {
 				// Work that starts after the note check ends in a turn of its own, so the handoff is due again.
@@ -222,6 +222,7 @@ function claudeSession(jobDir: string, firstPrompt: string): Omit<ClaudeJob, "ar
 				taken += 1;
 			},
 			turnEnded,
+			ended: () => left,
 			transcript,
 		}),
 		start(input, signal) {
@@ -248,12 +249,17 @@ type Turns = {
 	/** Claude Code printed a prompt of the wrapper back: a turn took it. */
 	prompted(): void;
 	turnEnded(failed: boolean): void;
+	/** Limen ended Claude Code: a line that still arrives is no part of the job. */
+	ended(): boolean;
 };
 
 /** Reads one line of Claude Code's stream: what the job record shows, and what the session must know. */
 function claudeReader(jobDir: string, turns: Turns): StreamInterpreter {
 	let noteSeen = readOptional(join(jobDir, "note.md"));
 	return (event) => {
+		if (turns.ended()) {
+			return;
+		}
 		const line = fields(event);
 		if (line.type === "system") {
 			return systemLine(line, turns);
