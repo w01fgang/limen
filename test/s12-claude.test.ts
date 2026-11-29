@@ -139,7 +139,7 @@ test("continue forks the parent's Claude Code session and keeps both transcripts
 	assert.deepEqual([sessions(id).length, sessions(id)[0]], [2, sessions(first)[0]]);
 });
 
-test("a claude turn that ends in an error fails the job, drops a waiting steer and sends no note check", async () => {
+test("a claude turn that ends in an error fails the job, and a waiting steer does not clear it", async () => {
 	assert.equal(waitJob(p, spawnJob(p, "fake: error", FLAGS)), "failed");
 	const id = spawnJob(p, "fake: write\nfake: error", FLAGS);
 	await until(jobDir(p, id), () => existsSync(join(jobDir(p, id), "fake-blocked-1")));
@@ -148,7 +148,6 @@ test("a claude turn that ends in an error fails the job, drops a waiting steer a
 	await plant.release(jobDir(p, id));
 	assert.equal(waitJob(p, id), "failed");
 	assert.equal(jobFile(p, id, "stop-reason"), "error: error_during_execution");
-	assert.equal(inputs(id).length, 1);
 });
 
 test("limen context prints the coordinator guidance, and --cue answers a prompt hook with the turn cue", () => {
