@@ -9,7 +9,7 @@
 //   tool call) · write (the same wait; a user line that arrives meanwhile gets a turn of its own, as during text) ·
 //   error (the turn ends with an error result) · fail <code> (exits at once) ·
 //   background [command] (a Bash call moves to the background and answers ok; one write to the FIFO ends it and
-//   starts a turn of its own) · subagent <command> (a subagent's text and Bash call)
+//   starts a turn of its own) · subagent <command> (a subagent's text and Bash call) · late (background in turn two)
 // A later turn replies `reply: <first line of its prompt>`. Records, in the job folder: fake-argv.json,
 // fake-env.json (variable names), fake-inputs.jsonl (each user line's text, whether it joined a running turn, and whether stdin had closed when its turn
 // started). Each prompt is printed back as a `user` line with `isReplay` when a turn takes it.
@@ -73,14 +73,23 @@ function callTools(commands) {
 		emit({ type: "user", message: { role: "user", content: [part] } });
 	}
 }
+let late = false;
+/** The script of the first prompt; after `late`, the second turn starts background work. */
+function stepsOf(prompt, first) {
+	if (first) {
+		return prompt.split("\n").filter((line) => line.startsWith("fake: "));
+	}
+	const steps = late ? ["fake: background"] : [];
+	late = false;
+	return steps;
+}
 async function turn(prompt, first) {
 	emit({ type: "system", subtype: "init", model, permissionMode: flag("--permission-mode") });
 	replay(prompt);
 	let reply = first ? "fake claude done" : `reply: ${prompt.split("\n")[0]}`;
 	let failed = false;
 	let pending = [];
-	const steps = first ? prompt.split("\n").filter((line) => line.startsWith("fake: ")) : [];
-	for (const step of steps) {
+	for (const step of stepsOf(prompt, first)) {
 		const [word = "", ...rest] = step.slice(6).trim().split(" ");
 		const value = rest.join(" ");
 		if (word === "tool") {
@@ -108,6 +117,8 @@ async function turn(prompt, first) {
 				emit({ type: "system", subtype: "init", model });
 				emit({ type: "result", subtype: "success", is_error: false, result: "task ended", usage: {} });
 			});
+		} else if (word === "late") {
+			late = true;
 		} else if (word === "subagent") {
 			const content = [
 				{ type: "text", text: "subagent words" },

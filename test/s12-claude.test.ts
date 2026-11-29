@@ -94,12 +94,12 @@ test("a steer that arrives while a claude job writes text gets its own turn, and
 	const id = spawnJob(p, "fake: write\nfake: say held", FLAGS);
 	const dir = jobDir(p, id);
 	await until(dir, () => existsSync(join(dir, "fake-blocked-1")));
-	assert.equal(limen(p, ["steer", id, "turn left"]).status, 0);
+	assert.equal(limen(p, ["steer", id, "/turn left"]).status, 0);
 	await until(dir, () => readdirSync(join(dir, "steer/delivered")).length === 1);
 	await plant.release(dir);
 	assert.equal(waitJob(p, id), "done");
 	const [, steer, check] = inputs(id);
-	assert.deepEqual([steer?.text.startsWith("turn left"), steer?.joined, check?.closed], [true, false, false]);
+	assert.deepEqual([steer?.text.startsWith("Steer: /turn left"), steer?.joined, check?.closed], [true, false, false]);
 	assert.match(jobFile(p, id, "result"), /^reply: \[limen\] No note exists in /);
 });
 
@@ -112,6 +112,11 @@ test("a claude job holds its note check until its background work ends, and stop
 	await plant.release(dir);
 	assert.equal(waitJob(p, id), "done");
 	assert.equal(inputs(id).length, 2);
+	const late = spawnJob(p, "fake: late\nfake: say first", FLAGS);
+	await until(jobDir(p, late), () => existsSync(join(jobDir(p, late), "fake-blocked-1")));
+	await plant.release(jobDir(p, late));
+	assert.equal(waitJob(p, late), "done");
+	assert.equal(inputs(late).length, 3, "work that starts during the note check makes the handoff due again");
 	// Nothing ends this task: the job must end Claude Code itself and stay done.
 	const env = { LIMEN_BACKGROUND_WAIT_MS: "200" };
 	const left = spawnJob(p, "fake: subagent npm run sub\nfake: background npm test\nfake: say kept", FLAGS, { env });
