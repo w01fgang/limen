@@ -220,7 +220,7 @@ Claude Code can be the coordinator. It loads no Limen extension, so two steps gi
 
 **Wake.** A job wakes a Claude Code coordinator in one of two ways:
 
-- In Herdr: start the coordinator with `herdr agent start <name> --kind claude -- --settings ~/.claude/limen-coordinator.json --append-system-prompt "$(limen context)"`. `limen spawn` records the pane, and the finish of the job types its wake into that pane. Herdr refuses the wake while the pane shows a permission request or a question; Limen tries 2 times, then the wake is lost and `limen jobs <id>` shows the result.
+- In Herdr: start the coordinator with `herdr agent start <name> --kind claude --pane <pane-id> -- --settings ~/.claude/limen-coordinator.json --append-system-prompt "$(limen context)"`. `limen spawn` records the pane, and the finish of the job types its wake into that pane. The pane is at a shell prompt in the project. Add `--model <model>` after `--` for the board's model. Herdr refuses the wake while the pane shows a permission request or a question; Limen tries 2 times, then the wake is lost and `limen jobs <id>` shows the result.
 - Outside Herdr: run `limen wait <id>` as a background shell command. Claude Code starts a new turn when that command exits. Do not set `LIMEN_COORDINATOR=1`, because `limen wait` then refuses a running job.
 
 The status footer and the `/limen` command of the Pi wake hook are not available in Claude Code. The reminders that the communication hook adds after a write, an edit or a failed turn are not available.

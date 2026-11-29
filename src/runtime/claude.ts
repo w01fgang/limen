@@ -319,12 +319,13 @@ function subagentLine(line: Fields): StreamEvent | StreamEvent[] {
 
 /**
  * Holds a turn end while a background command or subagent runs, so the note check and the handoff come after that work.
- * A forgotten server never ends, so the hold has a limit; after it, no later turn end waits.
+ * A forgotten server never ends, so the hold has a limit; after it, no turn end waits for that task again.
  */
 function backgroundHold(log: (line: string) => void, detached: (toolUse: string) => void) {
 	let running: string[] = [];
 	const calls = new Map<string, string>();
-	let expired = false;
+	// A task that outlived one wait gets no second wait; work that starts later does.
+	const expired = new Set<string>();
 	let timer: NodeJS.Timeout | undefined;
 	// A call that runs in the background answers before its command ends, so it proves no exit 0. Claude Code also
 	// moves a call there at its timeout.
@@ -351,14 +352,16 @@ function backgroundHold(log: (line: string) => void, detached: (toolUse: string)
 		},
 		/** True while the turn end waits; `resume` runs when the limit passes with no new turn. */
 		holds(resume: () => void): boolean {
-			if (running.length === 0 || expired) {
+			if (running.every((task) => expired.has(task))) {
 				return false;
 			}
 			log(`waiting for ${running.length} background task(s)`);
 			clearTimeout(timer);
 			timer = setTimeout(
 				() => {
-					expired = true;
+					for (const task of running) {
+						expired.add(task);
+					}
 					log("background wait ended; work still runs");
 					resume();
 				},
