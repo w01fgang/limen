@@ -269,7 +269,9 @@ function claudeReader(jobDir: string, turns: Turns): StreamInterpreter {
 				turns.prompted();
 				return;
 			}
-			if (!turns.transcript.toolResults(fields(line.message))) {
+			// Claude Code reports exit 1 of `grep`, `diff` or `test` as no error, and names its meaning here.
+			const nonzero = Boolean(fields(line.tool_use_result).returnCodeInterpretation);
+			if (!turns.transcript.toolResults(fields(line.message), nonzero)) {
 				return;
 			}
 			noteSeen = recordNote(jobDir, noteSeen);
@@ -324,8 +326,8 @@ function subagentLine(line: Fields): StreamEvent | StreamEvent[] {
 function backgroundHold(log: (line: string) => void, detached: (toolUse: string) => void) {
 	let running: string[] = [];
 	const calls = new Map<string, string>();
-	// A task that outlived one wait gets no second wait; work that starts later does.
-	const expired = new Set<string>();
+	// Each task has one end time for its wait, so a new turn or a steer does not start the wait again.
+	const until = new Map<string, number>();
 	let timer: NodeJS.Timeout | undefined;
 	// A call that runs in the background answers before its command ends, so it proves no exit 0. Claude Code also
 	// moves a call there at its timeout.
@@ -352,22 +354,24 @@ function backgroundHold(log: (line: string) => void, detached: (toolUse: string)
 		},
 		/** True while the turn end waits; `resume` runs when the limit passes with no new turn. */
 		holds(resume: () => void): boolean {
-			// Only these get this wait; a task listed later gets its own.
-			const awaited = running.filter((task) => !expired.has(task));
+			const limit = limitMs("backgroundWait", BACKGROUND_WAIT_MS);
+			for (const task of running) {
+				until.set(task, until.get(task) ?? Date.now() + limit);
+			}
+			const awaited = running.filter((task) => (until.get(task) ?? 0) > Date.now());
 			if (awaited.length === 0) {
 				return false;
 			}
 			log(`waiting for ${awaited.length} background task(s)`);
 			clearTimeout(timer);
+			const left = Math.max(...awaited.map((task) => until.get(task) ?? 0)) - Date.now();
 			timer = setTimeout(
 				() => {
-					for (const task of awaited) {
-						expired.add(task);
-					}
 					log("background wait ended; work still runs");
 					resume();
 				},
-				limitMs("backgroundWait", BACKGROUND_WAIT_MS),
+				// A longer delay than a timer holds would fire at once.
+				Math.min(left + 1, 2 ** 31 - 1),
 			);
 			return true;
 		},
@@ -476,7 +480,7 @@ function claudeTranscript(jobDir: string) {
 			return events.length ? events : [{ kind: "activity", name: "think" }];
 		},
 		/** True when the line answers tool calls; a plain user line is a prompt the wrapper wrote. */
-		toolResults(message: Fields): boolean {
+		toolResults(message: Fields, nonzero: boolean): boolean {
 			const results = parts(message.content).filter((part) => part.type === "tool_result");
 			if (results.length) {
 				flush();
@@ -491,7 +495,7 @@ function claudeTranscript(jobDir: string) {
 						toolCallId: id,
 						toolName: tools.get(id) ?? "",
 						// A background call answers at once, before its command ends: it proves no exit 0.
-						isError: part.is_error === true || background.has(id),
+						isError: part.is_error === true || nonzero || background.has(id),
 						content: [{ type: "text", text: body }],
 					},
 				});

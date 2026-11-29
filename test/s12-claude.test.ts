@@ -26,7 +26,9 @@ const sessions = (id: string) => readdirSync(join(jobDir(p, id), "session")).sor
 let first = "";
 
 test("a claude job gets its task, then its note check once, and its last message is the result", () => {
-	first = spawnJob(p, "fake: tool npm test\nfake: tool false\nfake: say first answer", FLAGS, { env: CALLER });
+	first = spawnJob(p, "fake: tool npm test\nfake: tool false\nfake: tool diff a b\nfake: say first answer", FLAGS, {
+		env: CALLER,
+	});
 	assert.equal(waitJob(p, first), "done");
 	const [task, check, ...more] = inputs(first);
 	assert.ok(task?.text.includes(CUE) && task.text.endsWith("fake: say first answer"), "cue, then the task");
@@ -35,7 +37,7 @@ test("a claude job gets its task, then its note check once, and its last message
 	assert.deepEqual(more, [], "one note check, then stdin closes");
 	assert.match(jobFile(p, first, "result"), /^reply: \[limen\] No note exists in /);
 	assert.equal(jobFile(p, first, "log").split("] note check sent\n").length - 1, 1);
-	assert.deepEqual([jobFile(p, first, "tool-calls"), jobFile(p, first, "last-tool")], ["2", "bash"]);
+	assert.deepEqual([jobFile(p, first, "tool-calls"), jobFile(p, first, "last-tool")], ["3", "bash"]);
 });
 
 test("a claude job runs without the user's settings, asks no permission, and takes no Pi model or caller session", () => {
@@ -72,6 +74,7 @@ test("a claude transcript counts each API message once and proves only the shell
 	assert.deepEqual(sessionRuns(jobDir(p, first)), [
 		{ words: "npm test", why: "" },
 		{ words: "false", why: "its shell call did not end with exit 0" },
+		{ words: "diff a b", why: "its shell call did not end with exit 0" },
 	]);
 });
 

@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// The fake headless Claude Code. It reads one JSON user line per turn on stdin and prints the stream-json lines
-// Claude Code 2.1 prints: `system` init, `assistant` (one line per content block; blocks of one API message share its
-// id and usage, and report only the output tokens streamed so far), `user` tool results, and one `result` per turn
-// with the turn's token totals. It stays open after a turn and exits 0 when stdin closes.
+// The fake headless Claude Code. It reads one JSON user line per turn on stdin and prints the stream-json lines of Claude Code 2.1. It stays open after a turn and exits 0 when stdin closes.
 // The first prompt is a script; a line that starts with `fake: ` is one step:
 //   tool <command> (a Bash call; consecutive tools are one message; `false` ends in an error) · say <text> ·
 //   block (waits for one write to the FIFO fake-gate; a user line that arrives meanwhile joins this turn, as during a
@@ -10,9 +7,8 @@
 //   error (the turn ends with an error result) · fail <code> (exits at once) ·
 //   background [command] (a Bash call moves to the background and answers ok; one write to the FIFO ends it and
 //   starts a turn of its own) · subagent <command> (a subagent's text and Bash call) · late (background in turn two)
-// A later turn replies `reply: <first line of its prompt>`. Records, in the job folder: fake-argv.json,
-// fake-env.json (variable names), fake-inputs.jsonl (each user line's text, whether it joined a running turn, and whether stdin had closed when its turn
-// started). Each prompt is printed back as a `user` line with `isReplay` when a turn takes it.
+// A later turn replies `reply: <first line of its prompt>`. The job folder gets fake-argv.json, fake-env.json (variable
+// names) and fake-inputs.jsonl. Each prompt is printed back with `isReplay` when a turn takes it.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, createReadStream, existsSync, writeFileSync } from "node:fs";
@@ -70,7 +66,8 @@ function callTools(commands) {
 	}
 	for (const call of calls) {
 		const part = { type: "tool_result", tool_use_id: call.id, content: "out", is_error: call.command === "false" };
-		emit({ type: "user", message: { role: "user", content: [part] } });
+		const meant = call.command.startsWith("diff ") ? { returnCodeInterpretation: "Files differ" } : undefined;
+		emit({ type: "user", message: { role: "user", content: [part] }, tool_use_result: meant });
 	}
 }
 let late = false;

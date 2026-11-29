@@ -352,7 +352,7 @@ function jobFlags(
 		}
 		values.set(flag, value);
 	}
-	const engine = values.get("--engine");
+	const engine = values.get("--engine")?.trim();
 	if (engine === "claude") {
 		throw new Error("--engine claude runs detached only; a github job is hosted, so give it pi or omp");
 	}

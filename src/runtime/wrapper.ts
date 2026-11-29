@@ -400,7 +400,8 @@ export async function runInternalJob(): Promise<void> {
 			await atomicWrite(`${jobDir}/result`, `${seen.assistant}\n`).catch(() => {});
 		}
 		const failedReason = isFailedStopReason(seen.stop) ? seen.stop : "";
-		await finalizeJob(jobDir, failedReason ? "failed" : "done", failedReason || `${profile.id} exited 0`);
+		const ended = left ? `${profile.id} ended with background work` : `${profile.id} exited 0`;
+		await finalizeJob(jobDir, failedReason ? "failed" : "done", failedReason || ended);
 	} else {
 		const exit = `worker exited with code ${result.code ?? "unknown"}`;
 		await finalizeJob(jobDir, "failed", isFailedStopReason(seen.stop) ? `${seen.stop} (${exit})` : exit);
