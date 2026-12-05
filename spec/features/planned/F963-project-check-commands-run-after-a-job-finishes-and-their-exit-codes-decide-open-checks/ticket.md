@@ -11,7 +11,9 @@ A project names its check commands in one committed file. After a worker job fin
 ## Scope
 
 - One file in the project, for example `.agents/limen/checks`, with one command on each line. When the file is absent or empty, nothing changes.
+- Limen reads the file in the project root, as it reads `.agents/limen/reminders.md`. A worker that edits the file in its worktree does not change the checks of its own job.
 - Limen runs the commands after the finish and before it records `done`, in the job worktree, one after the other.
+- Limen records the commit that the checks ran on. When the worktree holds uncommitted or untracked files, Limen adds one `open-checks` line that names them, because the result then does not apply to the commit.
 - Each command has a time limit, the same as the limit of `--prepare` (5 minutes by default).
 - Limen writes each command, its exit code and its duration to the job record, and keeps the output in a log file in the job folder.
 - A nonzero exit or a timeout adds one line to `open-checks`, with the command and the log file. The job is then `done with open checks`.
@@ -22,7 +24,7 @@ A project names its check commands in one committed file. After a worker job fin
 - Reviewer jobs. They run their own checks.
 - Devin jobs, which run no Limen hooks.
 - Changing the "Note check" format or the bash-call rules for the agent's own evidence.
-- Running the checks again after a `limen continue` from the coordinator. The continued job runs them at its own finish.
+- A command that runs the checks on demand, outside a job finish. A continued job runs them at its own finish, as every worker job does.
 
 ## Acceptance
 
@@ -30,6 +32,8 @@ A project names its check commands in one committed file. After a worker job fin
 - A job whose checks all exit 0 has no `open-checks` line from them, and the record lists each command with exit code 0.
 - A job with a check that exits 1 is `done with open checks`, and the line names the command and its log file.
 - A check that runs past its time limit is stopped, and its line says `timed out`.
+- A worker that removes a command from the checks file in its worktree still has that command run at its finish.
+- A job that ends with uncommitted files has an `open-checks` line that names them, and the record names the commit that the checks ran on.
 - `limen jobs <id>` shows the check results.
 
 ## Notes
