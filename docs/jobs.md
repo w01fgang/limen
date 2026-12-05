@@ -147,7 +147,7 @@ Limen copies the saved session into a new linked job. The new job keeps the work
 
 **Only committed branch contents come back.** Uncommitted files that prune removed are lost. Recovery is not possible without the branch or the transcript. Limen does not take over a branch that is checked out in a different place.
 
-**Every job can call `finish`.** A detached continuation of a hosted job keeps the hosted transcript, so the worker may call `finish` again; OMP shows it as `xd://finish`. The handoff becomes the job result, and the job ends `done` when the engine exits. A later reply does not replace that handoff.
+**Every Pi and OMP job can call `finish`.** A Claude Code job has no `finish` tool. A detached continuation of a hosted job keeps the hosted transcript, so the worker may call `finish` again; OMP shows it as `xd://finish`. The handoff becomes the job result, and the job ends `done` when the engine exits. A later reply does not replace that handoff.
 
 ### Start queue
 
@@ -171,20 +171,21 @@ Every plant on the seat shares one machine, so detached jobs wait in one queue f
 | Tool-start events | 900 (`LIMEN_MAX_TOOL_CALLS`) | None |
 | `--prepare` command | 5 minutes (`LIMEN_PREPARE_MS`, or the plant limits file) | 5 minutes |
 | Stalled tool | 3 minutes (`LIMEN_TOOL_STALL_MS`, or the plant limits file) | None |
+| Background wait (Claude Code jobs) | 10 minutes (`LIMEN_BACKGROUND_WAIT_MS`, or the plant limits file) | None |
 
 A prepare command that runs out of time is stopped, and the job log records `prepare failed: timed out`. The job still starts.
 
 **Stalled tools.** Detached jobs retain the three-minute CPU-idle tool containment rule; `LIMEN_TOOL_STALL_MS` or the plant limits file changes that confirmation time. Hosted observation never signals an engine or its children: a quiet external wait is not proof of a stuck tool. Explicit stops and configured group deadlines still apply.
 
-**Plant limits.** A plant can set the prepare limit and the stalled-tool time in a tracked file, `.agents/limen/limits.json`. Cargo plants use it. Their builds wait for each other: a Mac-wide cargo wrapper that queues builds, or cargo's own lock on a build directory. A prepare command that builds Rust can need more than 5 minutes. A cargo command that waits on cargo's lock uses no CPU, so the stalled-tool rule can stop it. A cargo plant commits this file:
+**Plant limits.** A plant can set the prepare limit, the stalled-tool time and the background wait in a tracked file, `.agents/limen/limits.json`. The key for the background wait is `backgroundWait`. Cargo plants use this file. Their builds wait for each other: a Mac-wide cargo wrapper that queues builds, or cargo's own lock on a build directory. A prepare command that builds Rust can need more than 5 minutes. A cargo command that waits on cargo's lock uses no CPU, so the stalled-tool rule can stop it. A cargo plant commits this file:
 
 ```json
 { "prepare": "20m", "toolStall": "15m" }
 ```
 
 - Values use the `--timeout` form: `90s`, `20m`, `2h`.
-- `LIMEN_PREPARE_MS` or `LIMEN_TOOL_STALL_MS`, when it is set, wins over the file.
-- A plant with no file keeps 5 minutes and 3 minutes.
+- `LIMEN_PREPARE_MS`, `LIMEN_TOOL_STALL_MS` or `LIMEN_BACKGROUND_WAIT_MS`, when it is set, wins over the file.
+- A plant with no file keeps 5 minutes, 3 minutes and 10 minutes.
 - Limen reads the file in the project root each time it uses a limit, so an edit applies to running jobs too.
 - The job log names each entry that Limen ignores, such as an unknown key or a value without a unit.
 - The file does not change the job time limit.

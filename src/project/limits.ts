@@ -5,9 +5,13 @@ import { readOptional } from "./inherit.ts";
 // A plant whose tools wait on shared work, such as a cargo plant behind a Mac-wide build queue, raises these limits
 // in its tracked file. Limen reads the file in the project root at each use, so an edit applies to running jobs too.
 export const PLANT_LIMITS = ".agents/limen/limits.json";
-const VARIABLES = { prepare: "LIMEN_PREPARE_MS", toolStall: "LIMEN_TOOL_STALL_MS" } as const;
+const VARIABLES = {
+	prepare: "LIMEN_PREPARE_MS",
+	toolStall: "LIMEN_TOOL_STALL_MS",
+	backgroundWait: "LIMEN_BACKGROUND_WAIT_MS",
+} as const;
 type Limit = keyof typeof VARIABLES;
-const LIMITS: readonly Limit[] = ["prepare", "toolStall"];
+const LIMITS: readonly Limit[] = ["prepare", "toolStall", "backgroundWait"];
 
 /** Milliseconds for one limit: a positive env var wins, then the plant's file, then `fallback`. */
 export function limitMs(limit: Limit, fallback: number, root = process.env.LIMEN_CONTEXT_ROOT): number {
@@ -38,7 +42,7 @@ export function plantLimits(root: string): { limits: Partial<Record<Limit, numbe
 	for (const [key, value] of Object.entries(parsed)) {
 		const limit = LIMITS.find((name) => name === key);
 		if (!limit) {
-			ignored.push(`${key} is not a limit; use prepare or toolStall`);
+			ignored.push(`${key} is not a limit; use prepare, toolStall or backgroundWait`);
 			continue;
 		}
 		try {
